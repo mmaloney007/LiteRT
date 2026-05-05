@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -26,6 +27,11 @@
 #include "litert/c/litert_common.h"
 #include "litert/core/model/model.h"
 #include "litert/core/model/shape_inference_types.h"
+#include "tflite/converter/schema/schema_generated.h"
+#include "tflite/kernels/internal/reference/add.h"
+#include "tflite/kernels/internal/reference/mul.h"
+#include "tflite/kernels/internal/runtime_shape.h"
+#include "tflite/kernels/internal/types.h"
 
 namespace litert::internal {
 
@@ -95,6 +101,46 @@ DEFINE_SIMPLE_BINARY_INFER(SquaredDifference)
 DEFINE_SIMPLE_BINARY_INFER(Sub)
 
 #undef DEFINE_SIMPLE_BINARY_INFER
+
+inline void ReferenceAdd4D(const float* input1_data, const int32_t* input1_dims,
+                           const float* input2_data, const int32_t* input2_dims,
+                           float* output_data, const int32_t* output_dims,
+                           tflite::ActivationFunctionType faf) {
+  tflite::ArithmeticParams params;
+  params.float_activation_min = -std::numeric_limits<float>::infinity();
+  params.float_activation_max = std::numeric_limits<float>::infinity();
+  if (faf == tflite::ActivationFunctionType_RELU) {
+    params.float_activation_min = 0.0f;
+  } else if (faf == tflite::ActivationFunctionType_RELU6) {
+    params.float_activation_min = 0.0f;
+    params.float_activation_max = 6.0f;
+  }
+  tflite::RuntimeShape s1(4, input1_dims);
+  tflite::RuntimeShape s2(4, input2_dims);
+  tflite::RuntimeShape so(4, output_dims);
+  tflite::reference_ops::BroadcastAdd4DSlow(params, s1, input1_data, s2,
+                                            input2_data, so, output_data);
+}
+
+inline void ReferenceMul4D(const float* input1_data, const int32_t* input1_dims,
+                           const float* input2_data, const int32_t* input2_dims,
+                           float* output_data, const int32_t* output_dims,
+                           tflite::ActivationFunctionType faf) {
+  tflite::ArithmeticParams params;
+  params.float_activation_min = -std::numeric_limits<float>::infinity();
+  params.float_activation_max = std::numeric_limits<float>::infinity();
+  if (faf == tflite::ActivationFunctionType_RELU) {
+    params.float_activation_min = 0.0f;
+  } else if (faf == tflite::ActivationFunctionType_RELU6) {
+    params.float_activation_min = 0.0f;
+    params.float_activation_max = 6.0f;
+  }
+  tflite::RuntimeShape s1(4, input1_dims);
+  tflite::RuntimeShape s2(4, input2_dims);
+  tflite::RuntimeShape so(4, output_dims);
+  tflite::reference_ops::BroadcastMul4DSlow(params, s1, input1_data, s2,
+                                            input2_data, so, output_data);
+}
 
 }  // namespace litert::internal
 
