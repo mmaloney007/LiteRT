@@ -132,6 +132,15 @@ inline Expected<TensorBufferRequirements> ToTensorBufferRequirements(
       absl::MakeConstSpan(strides));
 }
 
+inline bool HasDynamicDimensions(const Layout& layout) {
+  for (auto dim : layout.Dimensions()) {
+    if (dim <= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 inline absl::string_view FetchTensorName(const internal::EnvironmentHolder& env,
                                          LiteRtTensor tensor) {
   const char* name;
@@ -455,7 +464,6 @@ class CompiledModel : public internal::BaseHandle<LiteRtCompiledModel> {
       absl::string_view input_name) const {
     return GetInputBufferRequirements(/*signature_index=*/0, input_name);
   }
-
 
   /// @brief Gets output buffer requirements for the given signature and output
   /// name.
@@ -1617,7 +1625,10 @@ class CompiledModel : public internal::BaseHandle<LiteRtCompiledModel> {
                               FindOutputIndex(signature_index, tensor_name));
       LITERT_ASSIGN_OR_RETURN(
           std::vector<Layout> runtime_layouts,
-          GetOutputTensorLayouts(signature_index, /*update_allocation=*/true));
+          GetOutputTensorLayouts(
+              signature_index,
+              /*update_allocation=*/internal::compiled_model_detail::
+                  HasDynamicDimensions(tensor_type.Layout())));
       tensor_type = RankedTensorType(tensor_type.ElementType(),
                                      std::move(runtime_layouts[tensor_index]));
       LITERT_ASSIGN_OR_RETURN(

@@ -699,6 +699,7 @@ cc_test(
         "//litert/c:litert_tensor_buffer_types",
         "//litert/c/internal:litert_scheduling_info",
         "//litert/cc/options:litert_runtime_options",
+        "//litert/runtime:compiled_model",
         "//litert/test:common",
         "//litert/test:matchers",
         "//litert/test:simple_model",

@@ -101,11 +101,11 @@
 #include "litert/runtime/tensor_identifier.h"
 #include "litert/runtime/tfl_utils.h"
 #if defined(LITERT_ENABLE_FABRIC_INTEGRATION)
-#include "litert/runtime/fabric/compiled_model_fabric_internal.h"
-#include "litert/runtime/fabric/litert_fabric_options.h"
 #include "third_party/odml/infra/fabric/runtime/tg_proto_converter.h"
 #include "third_party/odml/infra/fabric/runtime/transmission_graph.pb.h"
+#include "litert/runtime/fabric/compiled_model_fabric_internal.h"
 #include "litert/runtime/fabric/dispatch_runner_sb.h"
+#include "litert/runtime/fabric/litert_fabric_options.h"
 #endif  // defined(LITERT_ENABLE_FABRIC_INTEGRATION)
 #include "weight_loader/external_weight_loader_litert.h"
 #include "tflite/converter/allocation.h"
@@ -245,6 +245,34 @@ void ApplySchedulingInfoOverrides(const LiteRtSchedulingInfo& overrides,
   if (overrides.fields_mask & kLiteRtSchedulingInfoFieldGroupId) {
     memcpy(target.group_id, overrides.group_id, sizeof(target.group_id));
   }
+}
+
+bool TensorHasDynamicShapeSignature(const TfLiteTensor& tensor) {
+  const TfLiteIntArray* dims_signature = tensor.dims_signature;
+  if (dims_signature == nullptr) {
+    return false;
+  }
+  for (int i = 0; i < dims_signature->size; ++i) {
+    if (dims_signature->data[i] < 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Expected<bool> SignatureOutputsHaveDynamicShapeSignatures(
+    tflite::SignatureRunner* runner) {
+  for (const auto& output_name : runner->subgraph_output_names()) {
+    const TfLiteTensor* output_tensor = runner->output_tensor(output_name);
+    if (output_tensor == nullptr) {
+      return Unexpected(kLiteRtStatusErrorNotFound,
+                        "Failed to get output tensor");
+    }
+    if (TensorHasDynamicShapeSignature(*output_tensor)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace
@@ -1297,19 +1325,18 @@ Expected<void> LiteRtCompiledModelT::GetOutputTensorShapes(
     return Unexpected(kLiteRtStatusErrorNotFound,
                       "Failed to get signature runner");
   }
-  if (update_allocation) {
-    LITERT_ASSIGN_OR_RETURN(bool needs_allocation,
-                            SignatureNeedsAllocation(runner));
-    if (needs_allocation) {
-      if (auto res = runner->AllocateTensors(); res != kTfLiteOk) {
-        if (error_reporter_) {
-          error_reporter_->Report("Failed to allocate tensors for execution");
-        }
-        return Unexpected(kLiteRtStatusErrorRuntimeFailure,
-                          "Failed to allocate tensors");
+  LITERT_ASSIGN_OR_RETURN(bool needs_allocation,
+                          SignatureNeedsAllocation(runner));
+  needs_allocation = update_allocation || needs_allocation;
+  if (needs_allocation) {
+    if (auto res = runner->AllocateTensors(); res != kTfLiteOk) {
+      if (error_reporter_) {
+        error_reporter_->Report("Failed to allocate tensors for execution");
       }
-      LITERT_RETURN_IF_ERROR(MarkSignatureAllocationUpToDate(runner));
+      return Unexpected(kLiteRtStatusErrorRuntimeFailure,
+                        "Failed to allocate tensors");
     }
+    LITERT_RETURN_IF_ERROR(MarkSignatureAllocationUpToDate(runner));
   }
   auto output_names = runner->subgraph_output_names();
   // Check whether output_layouts has enough space to store all output tensors
@@ -2153,7 +2180,7 @@ Expected<bool> LiteRtCompiledModelT::SignatureNeedsAllocation(
     const tflite::SignatureRunner* runner) const {
   auto iter = signature_needs_allocation_.find(runner);
   if (iter == signature_needs_allocation_.end()) {
-    return true;
+    return false;
   }
   return iter->second;
 }
